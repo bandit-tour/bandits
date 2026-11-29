@@ -30,6 +30,7 @@ import { useGuestLifecycle } from "@/lib/guest-lifecycle/useGuestLifecycle";
 import { liveHotelDisplayName, isIsolatedPlaySandboxSlug } from "@/lib/stay/liveHotelIdentity";
 import { imageFocusStyle } from "@/lib/imageRatios";
 import { getHotelEntry } from "@/lib/pilotSession";
+import { loadPublishedHotelStories } from "@/lib/guest-workspace/publishedHotelStories";
 
 /**
  * Guest Hotel tab = Hotelier boutique experience (not Hotelier OS staff).
@@ -44,6 +45,8 @@ export default function HotelierGuestHomeScreen() {
   const [heroUri, setHeroUri] = React.useState<string | null>(null);
   const [hotelSlug, setHotelSlug] = React.useState("");
   const [hotelListing, setHotelListing] = React.useState<HotelBottleListing | null>(null);
+  const [publishedStories, setPublishedStories] = React.useState<HappeningFeedItem[]>([]);
+  const [storiesLoaded, setStoriesLoaded] = React.useState(false);
   const happeningItems = React.useMemo(() => buildHappeningFeed(6), []);
   const {
     loading: lifeLoading,
@@ -78,6 +81,17 @@ export default function HotelierGuestHomeScreen() {
       if (cancelled) return;
       setHotelName(name);
       setHotelSlug(slug);
+      if (!slug || isIsolatedPlaySandboxSlug(slug)) {
+        setPublishedStories([]);
+        setStoriesLoaded(true);
+      } else {
+        setStoriesLoaded(false);
+        void loadPublishedHotelStories(slug).then((rows) => {
+          if (cancelled) return;
+          setPublishedStories(rows);
+          setStoriesLoaded(true);
+        });
+      }
       if (!slug) {
         setHeroUri(null);
         setHotelListing(null);
@@ -148,22 +162,21 @@ export default function HotelierGuestHomeScreen() {
 
   const stayFacts = (playSandbox
     ? PERSONAL_STAY_FACTS
-    : PERSONAL_STAY_FACTS.filter((f) => !["wifi", "addr", "desk"].includes(f.id))
+    : roomNumber
+      ? [{ id: "room", label: "Room", value: `Room ${roomNumber}`, module: undefined }]
+      : []
   ).map((fact) => ({
     ...fact,
-    value:
-      fact.id === "room" && !playSandbox
-        ? roomNumber
-          ? `Room ${roomNumber}`
-          : "Ask reception"
-        : rewritePlaySandboxCopy(fact.value, copyCtx),
+    value: playSandbox ? rewritePlaySandboxCopy(fact.value, copyCtx) : fact.value,
   }));
 
-  const happeningCards: HappeningFeedItem[] = happeningItems.map((s) => ({
-    ...s,
-    title: rewritePlaySandboxCopy(s.title, copyCtx),
-    detail: rewritePlaySandboxCopy(s.detail, copyCtx),
-  }));
+  const happeningCards: HappeningFeedItem[] = playSandbox
+    ? happeningItems.map((s) => ({
+        ...s,
+        title: rewritePlaySandboxCopy(s.title, copyCtx),
+        detail: rewritePlaySandboxCopy(s.detail, copyCtx),
+      }))
+    : publishedStories;
 
   const identityMeta = [
     roomNumber ? `Room ${roomNumber}` : null,
@@ -317,7 +330,9 @@ export default function HotelierGuestHomeScreen() {
         </Text>
       </View>
 
-      {/* 2 — WHAT CAN WE DO FOR YOU? */}
+      {/* 2 — WHAT CAN WE DO FOR YOU? PLAY keeps its own service directory. */}
+      {playSandbox ? (
+      <>
       <Text style={styles.section} testID="hotelier-section-services">
         What can we do for you?
       </Text>
@@ -346,28 +361,34 @@ export default function HotelierGuestHomeScreen() {
           </Pressable>
         ))}
       </View>
+      </>
+      ) : null}
 
       {/* 3 — HAPPENING AT YOUR HOTEL (deduped feed) */}
       <Text style={styles.section} testID="hotelier-section-happening">
         Happening at your hotel
       </Text>
       <Text style={styles.sectionLead}>
-        Curated offers, events and campaigns — each theme once.
+        {playSandbox ? "Curated offers, events and campaigns — each theme once." : "Approved stories from this hotel."}
       </Text>
-      <OfferGrid
-        items={happeningCards}
-        cardW={offerCardW}
-        imgH={offerImgH}
-        cols={offerCols}
-        isMobile={isMobile}
-        onOpen={openModule}
-      />
+      {!playSandbox && storiesLoaded && happeningCards.length === 0 ? (
+        <Text style={styles.sectionLead}>Nothing from this hotel has been approved for guests yet.</Text>
+      ) : (
+        <OfferGrid
+          items={happeningCards}
+          cardW={offerCardW}
+          imgH={offerImgH}
+          cols={offerCols}
+          isMobile={isMobile}
+          onOpen={openModule}
+        />
+      )}
 
       {/* 4 — YOUR STAY & NEXT JOURNEY */}
-      <Text style={styles.section} testID="hotelier-section-stay-next">
+      {stayFacts.length ? <Text style={styles.section} testID="hotelier-section-stay-next">
         Your stay & next journey
-      </Text>
-      <View style={styles.stayCard}>
+      </Text> : null}
+      {stayFacts.length ? <View style={styles.stayCard}>
         {stayFacts.map((fact, i) => (
           <Pressable
             key={fact.id}
@@ -379,7 +400,7 @@ export default function HotelierGuestHomeScreen() {
             <Text style={styles.stayValue}>{fact.value}</Text>
           </Pressable>
         ))}
-      </View>
+      </View> : null}
 
       {isFullStay ? (
         <Text style={styles.sectionLead} testID="hotelier-stay-now">
@@ -475,16 +496,18 @@ function OfferCard({
       testID={`hotelier-happening-${item.contentKey}`}
     >
       <View style={[styles.mediaImageWrap, { height: imgH }]}>
-        <ExpoImage
-          source={{ uri: item.imageUrl }}
-          style={[styles.mediaImage, imageFocusStyle("center")]}
-          contentFit="cover"
-          transition={160}
-        />
+        {item.imageUrl ? (
+          <ExpoImage
+            source={{ uri: item.imageUrl }}
+            style={[styles.mediaImage, imageFocusStyle("center")]}
+            contentFit="cover"
+            transition={160}
+          />
+        ) : null}
         <View style={styles.kindPill}>
           <Text style={styles.kindPillText}>{kindLabel}</Text>
         </View>
-        {/images\.unsplash\.com|images\.pexels\.com|picsum\.photos/i.test(item.imageUrl) ? (
+        {item.imageUrl && /images\.unsplash\.com|images\.pexels\.com|picsum\.photos/i.test(item.imageUrl) ? (
           <View style={styles.illustrationPill}>
             <Text style={styles.kindPillText}>Illustration</Text>
           </View>

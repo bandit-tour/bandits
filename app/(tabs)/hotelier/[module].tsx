@@ -17,7 +17,8 @@ import {
   type HotelierModuleId,
 } from "@/lib/guest-workspace/hotelierDashboard";
 import { useGuestLifecycle } from "@/lib/guest-lifecycle/useGuestLifecycle";
-import { liveHotelDisplayName } from "@/lib/stay/liveHotelIdentity";
+import { isIsolatedPlaySandboxSlug, liveHotelDisplayName } from "@/lib/stay/liveHotelIdentity";
+import { getHotelEntry } from "@/lib/pilotSession";
 import { ImageRatio, imageFocusStyle } from "@/lib/imageRatios";
 import { claimHotelOffer, submitHotelRequest } from "@/lib/workspace/actions";
 
@@ -43,6 +44,17 @@ function HotelierModuleBody() {
   const heroH = Math.min(240, Math.max(180, Math.round(heroW * 0.75)));
 
   const { activeStay, isFullStay, can } = useGuestLifecycle();
+  const [entrySlug, setEntrySlug] = useState<string | null>(null);
+  React.useEffect(() => {
+    let cancelled = false;
+    void getHotelEntry().then((entry) => {
+      if (!cancelled) setEntrySlug(activeStay?.hotelSlug || entry?.slug || "");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeStay?.hotelSlug]);
+  const playSandbox = isIsolatedPlaySandboxSlug(activeStay?.hotelSlug || entrySlug || "");
   const canRequest = isFullStay && can("hotel_services");
   const hotelName = liveHotelDisplayName({
     stayName: activeStay?.hotelName,
@@ -72,6 +84,29 @@ function HotelierModuleBody() {
       },
     } as any);
   };
+
+  const slugKnown = Boolean(activeStay?.hotelSlug) || entrySlug !== null;
+  if (!slugKnown) {
+    return (
+      <View style={styles.missing}>
+        <Stack.Screen options={screenOptions} />
+      </View>
+    );
+  }
+
+  if (!playSandbox) {
+    return (
+      <View style={styles.missing}>
+        <Stack.Screen options={screenOptions} />
+        <Text style={styles.missingText}>
+          {hotelName || "This hotel"} has not published this for guests. Other hotels and unfinished work stay private.
+        </Text>
+        <Pressable onPress={() => router.replace("/hotelier" as Href)}>
+          <Text style={styles.link}>← Back</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
   if (!content) {
     return (
